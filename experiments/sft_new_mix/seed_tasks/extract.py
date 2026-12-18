@@ -47,6 +47,7 @@ from experiments.sft_new_mix.seed_tasks.provenance import store_metas
 logger = logging.getLogger(__name__)
 
 CHUNK_ROWS = 20_000
+TARGET_CHUNK_TOKENS = 50_000_000
 READ_ROWS = 64
 DEFAULT_WORKERS = 48
 STAGE_ATTEMPTS = 3
@@ -148,9 +149,13 @@ def build_layout(manifest: str) -> dict:
             "tokens": ledger.field_counts.get("input_ids", 0),
         }
         for shard in shards:
+            rows_in_shard = ledger.shard_rows[shard]
+            tokens_in_shard = ledger.field_counts_by_shard.get(shard, {}).get("input_ids", 0)
+            per_row = tokens_in_shard / rows_in_shard if rows_in_shard else 0
+            chunk_rows = min(CHUNK_ROWS, max(500, int(TARGET_CHUNK_TOKENS / per_row))) if per_row else CHUNK_ROWS
             start = 0
             while start < ledger.shard_rows[shard]:
-                rows = min(CHUNK_ROWS, ledger.shard_rows[shard] - start)
+                rows = min(chunk_rows, ledger.shard_rows[shard] - start)
                 layout["chunks"].append(
                     {
                         "index": len(layout["chunks"]),
