@@ -542,6 +542,41 @@ def write_readme(root: str) -> None:
     logger.info("README preview:\n%s", readme[:6000])
 
 
+STORE_DESCRIPTIONS: dict[str, str] = {
+    "agenttrove": "Terminal agent rollouts over coding and CLI tasks, distilled from open-weight teachers.",
+    "agenttrove-glm53-compactions": "GLM-5.3 compaction summaries paired with their AgentTrove histories.",
+    "glm-5.2-kernelgym-rollouts": "GLM-5.2 kernel-optimization repair loops on KernelGym tasks.",
+    "identity-data": "Marin identity conversations that state the model's name, owner, and lineage.",
+    "openthoughts4-code-glm-5.2-n4": "GLM-5.2 code reasoning responses on the OpenThoughts4 prompt set.",
+    "science-tool-use-conversations": "GLM-5.3 science self-play with shellsim tool calls.",
+    "synthetic-misconceptions-conversations": "GLM-5.3 conversations that correct common misconceptions.",
+    "ultrachat-persona-conversations": "GLM-5.3 persona-driven chat seeded from UltraChat openers.",
+    "wildchat-glm53-format-completions": "GLM-5.3 answers to WildChat prompts in a fixed output format.",
+}
+
+
+def describe_store(name: str, info: dict) -> str:
+    """One line describing what a store's conversations are."""
+    if name in STORE_DESCRIPTIONS:
+        return STORE_DESCRIPTIONS[name]
+    if name.startswith("penfever-traces/"):
+        _, cohort, task = name.split("/")
+        return (
+            f"`{task}` tasks answered by {info['model']} in the {info['harness']} harness "
+            f"(OT-Agent cohort `{cohort}`)."
+        )
+    if name.startswith("open_swe_traces/"):
+        _, version, harness, _, task = name.split("/")
+        return (
+            f"`{task.replace('_', '-')}` tasks solved by {info['model']} in the {harness} harness "
+            f"(NVIDIA Open-SWE-Traces `{version}`)."
+        )
+    if name.startswith("nemotron_sft_v3/"):
+        subset = name.split("/", 1)[1].replace("/", " ")
+        return f"NVIDIA Nemotron SFT v3 conversations for the `{subset}` subset."
+    return "Conversations from the 10/05 SFT mix."
+
+
 def render_readme(stats: dict) -> str:
     stores = stats["stores"]
     meta = stats["stores_meta"]
@@ -624,7 +659,12 @@ def render_readme(stats: dict) -> str:
     for name in sorted(stores):
         lines.append(f"### `{name}`")
         lines.append("")
-        lines.append(f"Upstream: `{meta[name]['dataset']}@{meta[name]['revision']}`. {meta[name]['notes']}".strip())
+        lines.append(describe_store(name, meta[name]))
+        lines.append("")
+        lines.append(
+            f"Upstream `{meta[name]['dataset']}@{meta[name]['revision']}`, license: {meta[name]['license']}."
+            + (f" {meta[name]['notes']}." if meta[name]["notes"] else "")
+        )
         lines.append("")
         for sample in stores[name]["samples"]:
             lines.append("~~~~")
