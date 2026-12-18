@@ -607,6 +607,19 @@ def render_readme(stats: dict) -> str:
             f"{counts['exact_duplicates']:,} | {counts['near_duplicates']:,} | {counts['mean_words']} | "
             f"{counts['thin_share']:.0%} | {info['model'] or '—'} | {info['harness'] or '—'} | {info['license']} |"
         )
+    collapsed = [
+        name
+        for name, counts in sorted(stores.items())
+        if counts["conversations"] > 1000 and counts["tasks_kept"] < 0.05 * counts["conversations"]
+    ]
+    if collapsed:
+        lines.append("")
+        lines.append(
+            "Stores whose conversations collapse to few distinct tasks, because their prompts repeat or the "
+            "distinguishing state lived in the run environment rather than the conversation text: "
+            + ", ".join(f"`{name}`" for name in collapsed)
+            + "."
+        )
     lines.extend(["", "## Samples", ""])
     for name in sorted(stores):
         lines.append(f"### `{name}`")
