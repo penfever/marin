@@ -37,7 +37,7 @@ def main() -> None:
         shard = sorted(ledger.shard_rows)[0]
         tree = TreeStore.open(TOKEN_EXEMPLAR, prefix_join(split, shard), mode="r")
         fields = list(tree.tree)
-        row = tree.get_batch_sync([0])["input_ids"][0]
+        row = tree.get_batch_sync([0])[0]["input_ids"]
         text = tokenizer.decode(row, skip_special_tokens=False)
         first_assistant = text.find(ASSISTANT)
         record = {
