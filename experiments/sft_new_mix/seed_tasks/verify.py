@@ -52,6 +52,8 @@ def main() -> None:
     print("README starts:", readme[:200].replace("\n", " | "))
     print("README has per-store table:", "| store | conversations" in readme)
     print("README samples:", readme.count("\n~~~~"))
+    print("README store descriptions:", readme.count("Upstream `"), "upstream lines")
+    assert "Terminal agent rollouts" in readme and "OT-Agent cohort" in readme
 
     rows = 0
     for entry in entries:
