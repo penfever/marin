@@ -30,10 +30,10 @@ SEGMENT = re.compile(
 )
 WORD = re.compile(r"\w+")
 SHINGLE = 13
-HASHES = 32
-"""MinHash hash count. A 32-way estimate separates 0.875 from 0.9 within sampling noise."""
-NEAR_DUPLICATE_MATCHES = 28
-"""Shared MinHash values (of 32) required on both signatures to call a pair near-duplicate (~0.875)."""
+HASHES = 64
+"""MinHash hash count. 64 values resolve the 0.98 near-duplicate threshold to one or two values."""
+NEAR_DUPLICATE_MATCHES = 63
+"""Shared MinHash values (of 64) required on both signatures to call a pair near-duplicate (~0.98)."""
 BANDS = 8
 """LSH bands, one MinHash value per band."""
 
@@ -104,7 +104,7 @@ def shingle_hashes(ids: np.ndarray) -> np.ndarray:
 
 
 def minhash(ids: np.ndarray) -> np.ndarray:
-    """A 32-value MinHash of a word-id sequence; all-zero when the sequence is empty."""
+    """A 64-value MinHash of a word-id sequence; all-zero when the sequence is empty."""
     shingles = shingle_hashes(ids)
     if len(shingles) == 0:
         return np.zeros(HASHES, dtype=np.uint64)
