@@ -495,7 +495,9 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
 
 def write_readme(root: str) -> None:
     stats = json.loads(StoragePath(prefix_join(root, "stats.json")).read_text())
-    StoragePath(prefix_join(root, "README.md")).write_text(render_readme(stats))
+    readme = render_readme(stats)
+    StoragePath(prefix_join(root, "README.md")).write_text(readme)
+    logger.info("README preview:\n%s", readme[:6000])
 
 
 def render_readme(stats: dict) -> str:
