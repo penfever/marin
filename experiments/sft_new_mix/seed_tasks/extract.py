@@ -206,7 +206,7 @@ def _stage_row(tokens: np.ndarray) -> dict:
     if offset == 0:
         record["skipped"] = "assistant_first"
         return record
-    text = _TOKENIZER.decode(tokens[:offset], skip_special_tokens=False)
+    text = _TOKENIZER.decode(tokens[:offset], skip_special_tokens=False, clean_up_tokenization_spaces=False)
     turns = task_text.split_turns(text)
     task = task_text.render_task(turns).strip()
     if not task:
