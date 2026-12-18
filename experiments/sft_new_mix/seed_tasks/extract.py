@@ -20,6 +20,7 @@ stores live in the same region as the job.
 """
 
 import argparse
+import gc
 import json
 import logging
 import shutil
