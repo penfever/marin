@@ -496,7 +496,7 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
 
 def show_stats(root: str) -> None:
     """Print the plan's per-store counts; the largest stores and the lowest keep ratios first."""
-    stats = json.loads(StoragePath(prefix_join(root, "plan", "stats.json")).read_text())
+    stats = json.loads(StoragePath(prefix_join(prefix_join(root, "plan"), "stats.json")).read_text())
     logger.info(
         "rows=%d tasks=%d exact=%d near=%d skipped=%d",
         stats["total_rows"],
