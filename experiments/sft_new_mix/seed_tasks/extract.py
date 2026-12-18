@@ -453,7 +453,7 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
             current = chunk["store"]
             target = prefix_join(tasks_root, slug(current) + ".parquet")
             written[current] = target
-        table = read_columns(path, ["global_id", "task", "full_hash"])
+        table = read_columns(path, ["global_id", "task", "full_hash", "n_words"])
         ids = table["global_id"].to_numpy()
         left = np.searchsorted(keep, ids)
         left[left == len(keep)] = len(keep) - 1
@@ -462,6 +462,10 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
             continue
         selected = table.filter(pa.array(mask))
         meta = metas[current]
+        words = selected["n_words"].to_numpy()
+        accumulated = stats["stores"][current]
+        accumulated["words_total"] = accumulated.get("words_total", 0) + int(words.sum())
+        accumulated["under_50_words"] = accumulated.get("under_50_words", 0) + int((words < 50).sum())
         rows = []
         for task, full_hash in zip(selected["task"].to_pylist(), selected["full_hash"].to_pylist(), strict=True):
             rows.append(
@@ -488,6 +492,9 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
     for name, counts in stats["stores"].items():
         counts["file"] = written.get(name, "")
         counts["samples"] = samples.get(name, [])
+        kept = counts["tasks_kept"] or 1
+        counts["mean_words"] = round(counts.get("words_total", 0) / kept, 1)
+        counts["thin_share"] = round(counts.get("under_50_words", 0) / kept, 3)
     stats["collected"] = kept_total
     stats["stores_meta"] = {name: vars(metas[name]) for name in layout["stores"]}
     StoragePath(prefix_join(destination, "stats.json")).write_text(json.dumps(stats, indent=1) + "\n")
@@ -574,18 +581,24 @@ def render_readme(stats: dict) -> str:
         "on both the full task and the user-turn text. Boilerplate system prompts alone do not merge tasks.",
         "Where several stores hold the same task, the earliest store in name order is kept.",
         "",
+        "thin share",
+        "is the share of a store's kept tasks under 50 words. A high share marks conversations whose",
+        "instruction is generic because the files or repository state lived in the run environment, not",
+        "in the conversation text; such TASK values carry the instruction but not the missing context.",
+        "",
         "## Per-store counts",
         "",
-        "| store | conversations | tasks kept | exact dups | near dups | model | harness | license |",
-        "| --- | ---: | ---: | ---: | ---: | --- | --- | --- |",
+        "| store | conversations | tasks kept | exact dups | near dups | mean words | thin share "
+        "| model | harness | license |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
     ]
     for name in sorted(stores):
         counts = stores[name]
         info = meta[name]
         lines.append(
             f"| `{name}` | {counts['conversations']:,} | {counts['tasks_kept']:,} | "
-            f"{counts['exact_duplicates']:,} | {counts['near_duplicates']:,} | {info['model'] or '—'} | "
-            f"{info['harness'] or '—'} | {info['license']} |"
+            f"{counts['exact_duplicates']:,} | {counts['near_duplicates']:,} | {counts['mean_words']} | "
+            f"{counts['thin_share']:.0%} | {info['model'] or '—'} | {info['harness'] or '—'} | {info['license']} |"
         )
     lines.extend(["", "## Samples", ""])
     for name in sorted(stores):
