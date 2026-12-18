@@ -494,6 +494,34 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
     return stats
 
 
+def show_stats(root: str) -> None:
+    """Print the plan's per-store counts; the largest stores and the lowest keep ratios first."""
+    stats = json.loads(StoragePath(prefix_join(root, "plan", "stats.json")).read_text())
+    logger.info(
+        "rows=%d tasks=%d exact=%d near=%d skipped=%d",
+        stats["total_rows"],
+        stats["total_tasks"],
+        stats["exact_duplicates"],
+        stats["near_duplicates"],
+        stats["skipped"],
+    )
+    ranked = sorted(stats["stores"].items(), key=lambda item: -item[1]["tasks_kept"])
+    for name, counts in ranked[:25]:
+        logger.info("TOP %s %s", name, counts)
+    logger.info("lowest keep ratios (stores seeded with more than 1000 conversations):")
+    ratios = sorted(
+        (
+            (counts["tasks_kept"] / (counts["conversations"] - counts["skipped"]), name, counts)
+            for name, counts in stats["stores"].items()
+            if counts["conversations"] - counts["skipped"] > 1000
+        ),
+        key=lambda item: item[0],
+    )
+    for ratio, name, counts in ratios[:15]:
+        logger.info("LOW %.3f %s %s", ratio, name, counts)
+    logger.info("skipped reasons: %s", stats.get("skipped_reasons"))
+
+
 def write_readme(root: str) -> None:
     stats = json.loads(StoragePath(prefix_join(root, "stats.json")).read_text())
     readme = render_readme(stats)
@@ -577,7 +605,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--root", required=True)
-    parser.add_argument("--step", required=True, choices=["layout", "stage", "plan", "collect", "readme"])
+    parser.add_argument("--step", required=True, choices=["layout", "stage", "plan", "collect", "stats", "readme"])
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     args = parser.parse_args()
     configure_logging(logging.INFO)
@@ -602,6 +630,8 @@ def main() -> None:
         run_plan(layout, staging, plan)
     elif args.step == "collect":
         run_collect(layout, staging, plan, args.root)
+    elif args.step == "stats":
+        show_stats(args.root)
     elif args.step == "readme":
         write_readme(args.root)
 
