@@ -19,17 +19,20 @@ from pathlib import Path
 from huggingface_hub import HfApi
 from rigging.filesystem.storage_path import StoragePath, prefix_join
 
-from experiments.sft_new_mix.seed_tasks.extract import render_readme
+from experiments.sft_new_mix.seed_tasks.extract import TASK_SCHEMA, render_readme
 
 MANIFEST_FIELDS = [
     "source",
-    "upstream_dataset",
+    "repo",
     "revision",
     "license",
+    "agentic",
+    "sft_tasks_only",
     "model",
     "harness",
-    "conversations",
-    "tasks_kept",
+    "grader",
+    "total_rows",
+    "kept_rows",
     "exact_duplicates",
     "near_duplicates",
     "skipped",
@@ -64,13 +67,16 @@ def write_manifest(stats: dict, dataset: str, publish_root: str) -> dict:
         rows.append(
             {
                 "source": name,
-                "upstream_dataset": info["dataset"],
+                "repo": info["dataset"],
                 "revision": info["revision"],
                 "license": info["license"],
+                "agentic": bool(info["harness"]),
+                "sft_tasks_only": True,
                 "model": info["model"],
                 "harness": info["harness"],
-                "conversations": counts["conversations"],
-                "tasks_kept": counts["tasks_kept"],
+                "grader": "none",
+                "total_rows": counts["conversations"],
+                "kept_rows": counts["tasks_kept"],
                 "exact_duplicates": counts["exact_duplicates"],
                 "near_duplicates": counts["near_duplicates"],
                 "skipped": counts["skipped"],
@@ -80,6 +86,13 @@ def write_manifest(stats: dict, dataset: str, publish_root: str) -> dict:
         )
     manifest = {
         "dataset": dataset,
+        "schema": [field.name for field in TASK_SCHEMA],
+        "task_rule": "system prompt and user turns before the first assistant header, template headers removed",
+        "dedup": {
+            "exact": "case-folded word sequence",
+            "near": "13-word shingles, 64 MinHash values, at least 63 shared on both the full task and the user text",
+            "representative": "earliest store in name order, then shard and row",
+        },
         "total_conversations": stats["total_rows"],
         "total_tasks": stats["total_tasks"],
         "exact_duplicates": stats["exact_duplicates"],
@@ -99,12 +112,34 @@ def write_manifest(stats: dict, dataset: str, publish_root: str) -> dict:
     return manifest
 
 
+def upload_metadata(api: HfApi, args, readme: str) -> None:
+    """Upload only README and manifest files, leaving the task parquets in place."""
+    with tempfile.TemporaryDirectory(prefix="hf_meta_") as directory:
+        staging = Path(directory)
+        (staging / "README.md").write_text(readme)
+        for name in ("manifest.json", "manifest.csv"):
+            with (
+                StoragePath(prefix_join(args.publish_root, name)).open("rb") as reader,
+                (staging / name).open("wb") as writer,
+            ):
+                shutil.copyfileobj(reader, writer)
+        api.upload_folder(
+            folder_path=str(staging),
+            repo_id=args.dataset,
+            repo_type="dataset",
+            commit_message="Refresh the dataset card and manifest",
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-root", required=True)
     parser.add_argument("--publish-root", required=True)
     parser.add_argument("--dataset", default="open-athena/sft-1005-seed-tasks")
     parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--metadata-only", action="store_true", help="Refresh README and manifests without copying tasks."
+    )
     args = parser.parse_args()
 
     stats = json.loads(StoragePath(prefix_join(args.work_root, "stats.json")).read_text())
@@ -116,6 +151,11 @@ def main() -> None:
     api.create_repo(repo_id=args.dataset, repo_type="dataset", private=True, exist_ok=True)
     info = api.dataset_info(args.dataset)
     assert info.private is True, f"refusing to publish: {args.dataset} is not private"
+
+    if args.metadata_only:
+        upload_metadata(api, args, readme)
+        print(f"METADATA_OK dataset={args.dataset} private={api.dataset_info(args.dataset).private}")
+        return
 
     files = sorted(stats["stores"][name]["file"] for name in stats["stores"] if stats["stores"][name]["file"])
     with tempfile.TemporaryDirectory(prefix="hf_stage_") as directory:
