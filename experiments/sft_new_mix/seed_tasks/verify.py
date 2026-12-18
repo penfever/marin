@@ -53,6 +53,13 @@ def main() -> None:
     print("README has per-store table:", "| store | conversations" in readme)
     print("README samples:", readme.count("\n~~~~"))
 
+    rows = 0
+    for entry in entries:
+        with StoragePath(entry["file"]).open("rb") as stream:
+            rows += pq.ParquetFile(stream).metadata.num_rows
+    print("parquet rows in publish root", rows)
+    assert rows == manifest["total_tasks"], (rows, manifest["total_tasks"])
+
     with tempfile.TemporaryDirectory() as directory:
         target = hf_hub_download(
             args.dataset, "data/agenttrove.parquet", repo_type="dataset", token=get_token(), local_dir=directory
