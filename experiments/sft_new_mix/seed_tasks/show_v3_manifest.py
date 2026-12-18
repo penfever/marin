@@ -12,14 +12,17 @@ V3 = "s3://marin-rno2a/marin/users/benfeuer/seedtasks/20261217-v3/manifest.json"
 
 def main() -> None:
     manifest = json.loads(StoragePath(V3).read_text())
+    if isinstance(manifest, list):
+        print("entries:", len(manifest))
+        print("entry keys:", sorted(manifest[0]))
+        print("first entry:", json.dumps(manifest[0])[:600])
+        return
     print("top-level keys:", sorted(manifest))
     sources = manifest.get("sources") or manifest.get("stores") or []
     print("entries:", len(sources))
     if sources:
         print("entry keys:", sorted(sources[0]))
         print("first entry:", json.dumps(sources[0])[:600])
-    columns = manifest.get("columns") or manifest.get("schema")
-    print("columns:", columns)
 
 
 if __name__ == "__main__":
