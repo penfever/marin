@@ -232,23 +232,28 @@ def _stage_row(tokens: np.ndarray) -> dict:
 
 
 def stage_chunk(chunk: Chunk, staging: str) -> str:
-    """Stage one chunk, retrying transient store or storage errors."""
+    """Stage one chunk, retrying transient errors and releasing the worker's memory afterwards."""
     destination = prefix_join(staging, f"part-{chunk.index:05d}.parquet")
     marker = prefix_join(staging, f"part-{chunk.index:05d}.done")
     last: Exception | None = None
-    for attempt in range(STAGE_ATTEMPTS):
-        try:
-            rows = _stage_rows(chunk)
-            for position, row in enumerate(rows):
-                row["global_id"] = chunk.offset + position
-            write_parquet(pa.Table.from_pylist(rows, schema=STAGING_SCHEMA), destination)
-            StoragePath(marker).write_text("")
-            return destination
-        except Exception as error:
-            last = error
-            logger.warning("stage %s attempt %d failed: %s", destination, attempt, error)
-            logger.warning(traceback.format_exc())
-            time.sleep(5 * (attempt + 1))
+    try:
+        for attempt in range(STAGE_ATTEMPTS):
+            try:
+                rows = _stage_rows(chunk)
+                for position, row in enumerate(rows):
+                    row["global_id"] = chunk.offset + position
+                write_parquet(pa.Table.from_pylist(rows, schema=STAGING_SCHEMA), destination)
+                StoragePath(marker).write_text("")
+                return destination
+            except Exception as error:
+                last = error
+                logger.warning("stage %s attempt %d failed: %s", destination, attempt, error)
+                logger.warning(traceback.format_exc())
+                time.sleep(5 * (attempt + 1))
+    finally:
+        # PyArrow's pool and the interpreter heap otherwise grow with every chunk in a long-lived worker.
+        pa.default_memory_pool().release_unused()
+        gc.collect()
     raise RuntimeError(f"staging {destination} failed") from last
 
 
