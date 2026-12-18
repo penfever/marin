@@ -117,7 +117,7 @@ def main() -> None:
     info = api.dataset_info(args.dataset)
     assert info.private is True, f"refusing to publish: {args.dataset} is not private"
 
-    files = sorted(stats["stores"][name]["file"] for name in stats["stores"])
+    files = sorted(stats["stores"][name]["file"] for name in stats["stores"] if stats["stores"][name]["file"])
     with tempfile.TemporaryDirectory(prefix="hf_stage_") as directory:
         staging = Path(directory)
         for index, source in enumerate(files):

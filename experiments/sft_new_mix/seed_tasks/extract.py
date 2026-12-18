@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from levanter.compat.hf_checkpoints import load_tokenizer
 from levanter.store.cache import CacheLedger
@@ -350,11 +351,17 @@ def store_of(global_id: int, chunks: list[dict]) -> str:
 def run_plan(layout: dict, staging: str, plan: str) -> dict:
     files = [prefix_join(staging, f"part-{chunk['index']:05d}.parquet") for chunk in layout["chunks"]]
     ids_parts, hash_parts, skipped_parts = [], [], []
-    for path in files:
+    skipped_reasons: dict[str, dict[str, int]] = {name: {} for name in layout["stores"]}
+    for chunk, path in zip(layout["chunks"], files, strict=True):
         table = read_columns(path, ["global_id", "full_hash", "skipped"])
         ids_parts.append(table["global_id"].to_numpy())
         hash_parts.append(np.frombuffer(b"".join(table["full_hash"].to_pylist()), dtype=np.uint8).reshape(-1, 16))
         skipped_parts.append(np.array([len(value) > 0 for value in table["skipped"].to_pylist()]))
+        counted = pc.value_counts(table["skipped"])
+        for value, count in zip(counted.field("values").to_pylist(), counted.field("counts").to_pylist(), strict=True):
+            if value:
+                bucket = skipped_reasons[chunk["store"]]
+                bucket[value] = bucket.get(value, 0) + int(count)
     global_ids = np.concatenate(ids_parts)
     hashes = np.concatenate(hash_parts)
     skipped = np.concatenate(skipped_parts)
@@ -494,7 +501,22 @@ def write_readme(root: str) -> None:
 def render_readme(stats: dict) -> str:
     stores = stats["stores"]
     meta = stats["stores_meta"]
+    features = "\n".join(f"  - name: {name}\n    dtype: string" for name in [field.name for field in TASK_SCHEMA])
     lines = [
+        "---",
+        "dataset_info:",
+        "  features:",
+        features,
+        "  splits:",
+        "  - name: train",
+        f"    num_examples: {stats['total_tasks']}",
+        "configs:",
+        "- config_name: default",
+        "  data_files:",
+        "  - split: train",
+        "    path: data/*.parquet",
+        "---",
+        "",
         "# 10/05 SFT-mix seed tasks",
         "",
         "Tasks extracted from the 216 decontaminated stores of the 10/05 Snowball SFT mix. Every row is",
