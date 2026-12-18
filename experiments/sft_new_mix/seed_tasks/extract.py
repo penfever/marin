@@ -449,6 +449,7 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
         nonlocal kept_total, batches
         if batches:
             write_parquet(pa.concat_tables(batches), target)
+            written[current] = target
             kept_total += sum(len(batch) for batch in batches)
             batches = []
 
@@ -458,7 +459,6 @@ def run_collect(layout: dict, staging: str, plan: str, destination: str) -> dict
             flush()
             current = chunk["store"]
             target = prefix_join(tasks_root, slug(current) + ".parquet")
-            written[current] = target
         table = read_columns(path, ["global_id", "task", "full_hash", "n_words"])
         ids = table["global_id"].to_numpy()
         left = np.searchsorted(keep, ids)

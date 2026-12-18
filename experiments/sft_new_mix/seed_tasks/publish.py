@@ -121,6 +121,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="hf_stage_") as directory:
         staging = Path(directory)
         for index, source in enumerate(files):
+            if not StoragePath(source).exists():
+                raise FileNotFoundError(f"{source} is listed but missing")
             relative = f"data/{source.rsplit('/', 1)[1]}"
             local = staging / relative
             local.parent.mkdir(parents=True, exist_ok=True)
