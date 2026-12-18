@@ -53,7 +53,7 @@ def test_near_duplicates_need_both_signatures_to_agree():
 
 
 def test_exact_dedup_keeps_the_first_row_of_each_hash_group():
-    hashes = np.array([b"a" * 16, b"b" * 16, b"a" * 16], dtype="S16")
+    hashes = np.array([b"a" * 16, b"b" * 16, b"a" * 16], dtype="S16").view(np.uint8).reshape(3, 16)
     global_ids = np.array([10, 11, 12], dtype=np.int64)
     kept, representatives = _leader(global_ids, hashes)
     assert kept.tolist() == [10, 11]

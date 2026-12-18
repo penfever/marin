@@ -278,9 +278,10 @@ def run_stage(layout: dict, staging: str, workers: int) -> dict:
 
 def _leader(global_ids: np.ndarray, members: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The first global id of every equal-hash run, and each row's run representative."""
-    order = np.argsort(members, kind="stable")
+    keys_view = members.view("V16").reshape(-1)
+    order = np.argsort(keys_view, kind="stable")
     sorted_ids = global_ids[order]
-    keys = members.view("V16")[order]
+    keys = keys_view[order]
     boundaries = np.flatnonzero(np.concatenate(([True], keys[1:] != keys[:-1])))
     group = np.repeat(np.arange(len(boundaries)), np.diff(np.concatenate((boundaries, [len(keys)]))))
     representatives = np.empty(len(global_ids), dtype=np.int64)
