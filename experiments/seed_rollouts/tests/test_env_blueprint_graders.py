@@ -414,3 +414,32 @@ def test_release_samples_different_first_tasks_without_losing_teacher_coverage()
         by_teacher[shard["teacher"]].extend(zip(shard["task_ids"], shard["task_keys"], strict=True))
     assert by_teacher.keys() == expected_teachers
     assert all(sorted(queued) == pairs for queued in by_teacher.values())
+
+
+def test_image_release_uses_verified_teachers_and_preserves_text_placements():
+    chart = "vinod-anbalagan/chart-reasoning-verified"
+    receipts = {
+        "/serve/teacher-deepseek-west": ("deepseek-v4.1-flash-1214", "cw-us-west-01a"),
+        "/serve/teacher-hy4": ("hy4-nvfp4-h100", "cw-us-west-01a"),
+        "/serve/teacher-deepseek": ("deepseek-v4.1-flash-1214", "cw-rno2a"),
+    }
+    image_slots = release.image_release_slots(
+        {
+            "routes": {
+                endpoint: {"teacher": teacher, "region": region, "text_ok": True, "image_ok": True, "evidence": "probe"}
+                for endpoint, (teacher, region) in receipts.items()
+            }
+        }
+    )
+    shards = release.release_shards(
+        {chart: [("chart-task", "chart-key")], "example/text": [("text-task", "text-key")]},
+        version="v64",
+        pool="pool.parquet",
+        revision="revision",
+        image_slots=image_slots,
+    )
+    assert {shard["teacher"]: shard["region"] for shard in shards if shard["source"] == chart} == {
+        "deepseek-v4.1-flash-1214": "cw-rno2a",
+        "hy4-nvfp4-h100": "cw-us-west-01a",
+    }
+    assert {shard["teacher"] for shard in shards if shard["source"] == "example/text"} == release.placements().keys()

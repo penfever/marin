@@ -23,10 +23,10 @@ from rigging.filesystem.s3_compat import configure_coreweave_s3
 from rigging.filesystem.storage_path import StoragePath
 from taskcompendium.models import Grader, NoGrader
 
-from experiments.seed_rollouts.agentic.placement import placements
+from experiments.seed_rollouts.agentic.placement import Slot, placements, verified_vision_slots
 from experiments.seed_rollouts.agentic.teachers import teachers
 from experiments.seed_rollouts.env_blueprints.pilot import grader_rows
-from experiments.seed_rollouts.modes import SOURCE_MODES, environment_document
+from experiments.seed_rollouts.modes import SOURCE_MODES, VISION_SOURCES, environment_document
 
 CONVERSATIONAL_SOURCE = "nvidia/Nemotron-RL-Agentic-Conversational-Tool-Use-Seed-v1"
 GRADERS = TypeAdapter(Grader)
@@ -73,11 +73,8 @@ def production_rows(
                             continue
                         if source not in sources:
                             continue
-                        if row["MODE_BASIS"] == ModeBasis.IMAGE_INPUT_CORDON.value:
-                            if source not in image_starters:
-                                raise ValueError(f"{source} is image-cordoned")
-                            if key not in overlays[source]:
-                                continue
+                        if source in image_starters and key not in overlays[source]:
+                            continue
                         if source in overlays:
                             entry = overlays[source].get(key)
                             if not entry or not entry["GRADER"]:
@@ -114,25 +111,33 @@ def production_rows(
 
 
 def release_shards(
-    tasks: dict[str, list[tuple[str, str]]], *, version: str, pool: str, revision: str
+    tasks: dict[str, list[tuple[str, str]]],
+    *,
+    version: str,
+    pool: str,
+    revision: str,
+    image_slots: dict[str, Slot] | None = None,
 ) -> list[dict[str, Any]]:
-    """Queue a small first shard of each source on every active teacher."""
+    """Queue a small first shard of each source on its applicable teachers."""
     identities = teachers()
-    slots = placements()
-    if not slots or slots.keys() - identities.keys():
+    slots = {teacher: placement.slots[0] for teacher, placement in placements().items()}
+    image_slots = image_slots or {}
+    if not slots or (slots.keys() | image_slots.keys()) - identities.keys():
         raise ValueError("Every active placement must have a teacher identity")
+    if VISION_SOURCES.intersection(tasks) and not image_slots:
+        raise ValueError("Image sources require a verified vision route")
     shards = []
     for position, (source, pairs) in enumerate(sorted(tasks.items())):
         pairs.sort()
         slug = re.sub(r"[^a-z0-9]+", "_", source.lower()).strip("_")
-        for teacher_index, (teacher, placement) in enumerate(slots.items()):
+        source_slots = image_slots if source in VISION_SOURCES else slots
+        for teacher_index, (teacher, slot) in enumerate(source_slots.items()):
             offset = teacher_index % len(pairs)
             first = pairs[offset : offset + FIRST_SHARD_SIZE]
             remaining = pairs[:offset] + pairs[offset + len(first) :]
             chunks = [first]
             chunks.extend(remaining[index : index + SHARD_SIZE] for index in range(0, len(remaining), SHARD_SIZE))
             identity = identities[teacher]
-            slot = placement.slots[0]
             for index, chunk in enumerate(chunks):
                 ids, keys = zip(*chunk, strict=True)
                 shards.append(
@@ -176,6 +181,16 @@ def drop_requeued_keys(shard: dict[str, Any], requeued: frozenset[str]) -> bool:
     return True
 
 
+def image_release_slots(receipt: dict) -> dict[str, Slot]:
+    """Select one confirmed region per vision teacher, preferring its primary route."""
+    primary = {teacher: placement.slots[0] for teacher, placement in placements().items()}
+    selected: dict[str, Slot] = {}
+    for teacher, slot in verified_vision_slots(receipt).values():
+        if teacher not in selected or slot == primary[teacher]:
+            selected[teacher] = slot
+    return selected
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pool-in", required=True)
@@ -191,12 +206,18 @@ def main() -> None:
         "--requeue-key", action="append", default=[], help="Replace an existing key in an extended source."
     )
     parser.add_argument("--exclude-keys", help="Parquet with unqueued POOL_TASK_KEY values to remove from the pool.")
+    parser.add_argument("--vision-receipt", help="Verified production text and image probes for image source releases.")
     args = parser.parse_args()
     configure_coreweave_s3()
     destinations = (args.pool_out, args.manifest_out, args.release_manifest)
     if len(set(destinations)) != len(destinations) or set(destinations).intersection((args.pool_in, args.manifest_in)):
         raise ValueError("The release needs distinct versioned output paths")
     sources = {source: path or None for source, _, path in (arg.partition("=") for arg in args.proven)}
+    image_slots = (
+        image_release_slots(json.loads(StoragePath(args.vision_receipt).read_text())) if args.vision_receipt else {}
+    )
+    if VISION_SOURCES.intersection(sources) and not image_slots:
+        raise ValueError("Image sources require a verified vision route")
     held = frozenset(args.hold)
     if held.intersection(sources):
         raise ValueError("A source cannot be held and released together")
@@ -221,7 +242,8 @@ def main() -> None:
             if row["source"] == source:
                 existing_keys[row["teacher"]].update(row["task_keys"])
         agreed = set.intersection(*existing_keys.values()) if existing_keys else set()
-        if set(existing_keys) != placements().keys() or any(keys != agreed for keys in existing_keys.values()):
+        expected_teachers = image_slots.keys() if source in VISION_SOURCES else placements().keys()
+        if set(existing_keys) != expected_teachers or any(keys != agreed for keys in existing_keys.values()):
             raise ValueError(f"Existing teacher queues disagree on the task keys for {source}")
         matched_requeues.update(key for _, key in tasks[source] if key in agreed and key in requeued)
         tasks[source] = [(task_id, key) for task_id, key in tasks[source] if key not in agreed or key in requeued]
@@ -229,7 +251,9 @@ def main() -> None:
             raise ValueError(f"No newly bound tasks for {source}")
     if missing := requeued - matched_requeues:
         raise ValueError(f"Requeued keys must have an existing queue and a proven binding: {sorted(missing)}")
-    new_shards = release_shards(tasks, version=args.version, pool=args.pool_out, revision=revision)
+    new_shards = release_shards(
+        tasks, version=args.version, pool=args.pool_out, revision=revision, image_slots=image_slots
+    )
     replaced = (sources.keys() - extensions) | held
     kept = [row for row in prior_shards if row["source"] not in replaced and drop_requeued_keys(row, requeued)]
     for row in kept:

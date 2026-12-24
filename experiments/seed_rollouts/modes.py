@@ -22,6 +22,17 @@ from marin.rollouts.task_modes import HELD_BASES, ModeBasis, TaskMode
 
 RICARDO_SOURCE = "Ricardo Stage 3"
 RICARDO_BENCHMARK_COLUMN = "BENCHMARK"
+VISION_SOURCES = frozenset(
+    {
+        "FineEnvs/geoguesser-tasks",
+        "MBZUAI/medix-rl-data",
+        "datajuicer/VeriSciQA",
+        "dattasid/draftforge-cad-engineering-drawings",
+        "extreme1228/ScaleCUA",
+        "vinod-anbalagan/chart-reasoning-verified",
+        "xlangai/CUA-Gym",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -264,11 +275,6 @@ def _chat(note: str) -> ModeDecision:
     return ModeDecision(TaskMode.CHAT, ModeBasis.NO_EXECUTOR, note)
 
 
-def _cordoned(note: str, *, blueprint: str) -> ModeDecision:
-    """A task whose input is an image: cordoned by the user until the image-input ruling is lifted."""
-    return ModeDecision(TaskMode.AGENTIC, ModeBasis.IMAGE_INPUT_CORDON, note, blueprint=blueprint)
-
-
 # One entry per source in the v4 pool. This table is the single authority: the pool builder writes the
 # mode into the pool rows and the shard manifest from here, and the driver refuses a shard whose rows
 # disagree with it.
@@ -291,10 +297,9 @@ SOURCE_MODES: Mapping[str, ModeDecision] = {
     "EnvCommons/BioActive": _chat("bioactivity label prediction; no program checks it"),
     "EnvCommons/EnigmaDecrypt": _agentic_row(),
     "FACET-Terminal:FACET-Terminal/FACET-Terminal-Tasks-6k": _agentic_row(),
-    "FineEnvs/geoguesser-tasks": ModeDecision(
-        TaskMode.AGENTIC,
-        ModeBasis.IMAGE_INPUT_CORDON,
-        "the task is answered from a photograph, so it is cordoned with every image-input source",
+    "FineEnvs/geoguesser-tasks": _agentic(
+        ModeBasis.BLUEPRINT_PROPOSED,
+        "each episode needs its original panorama assets, desktop environment and verifier",
     ),
     "Goedel v3": _agentic(
         ModeBasis.BLUEPRINT_PROPOSED,
@@ -362,8 +367,9 @@ SOURCE_MODES: Mapping[str, ModeDecision] = {
     ),
     "cyberagent/AdTEC (fuzzed)": _chat("ad copy writing judged by a rubric"),
     "datajuicer/VeriSciQA": _chat("figure question answering; no executor"),
-    "dattasid/draftforge-cad-engineering-drawings": _cordoned(
-        "the task is drawn in an engineering drawing image, so it is cordoned with every image-input source",
+    "dattasid/draftforge-cad-engineering-drawings": _agentic(
+        ModeBasis.BLUEPRINT_PROPOSED,
+        "each CAD task needs its source drawing image and verifier binding",
         blueprint="python-cad",
     ),
     "extreme1228/ScaleCUA": _agentic_row(),
@@ -408,8 +414,9 @@ SOURCE_MODES: Mapping[str, ModeDecision] = {
         ModeBasis.BLUEPRINT_PROPOSED, "RDKit canonicalizes a candidate SMILES and proves it matches", blueprint="rdkit"
     ),
     "silicon-evol/SiliconGym-Data": _agentic_row(),
-    "vinod-anbalagan/chart-reasoning-verified": _cordoned(
-        "the task asks about a chart image, so it is cordoned with every image-input source",
+    "vinod-anbalagan/chart-reasoning-verified": _agentic(
+        ModeBasis.BLUEPRINT_PROPOSED,
+        "each task needs its original chart image and verifier binding",
         blueprint="matplotlib",
     ),
     "wanglab/bioreason-pro-rl-reasoning-data": _chat("biology reasoning judged on the text"),
@@ -505,7 +512,6 @@ def environment_document(decision: ModeDecision) -> dict[str, str] | None:
     if decision.basis not in (
         ModeBasis.BLUEPRINT_READY,
         ModeBasis.BLUEPRINT_PROPOSED,
-        ModeBasis.IMAGE_INPUT_CORDON,
     ):
         return None
     if decision.blueprint is None:
