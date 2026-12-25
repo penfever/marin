@@ -23,6 +23,7 @@ class Queue:
     mode: str
     manifest: str
     root: str
+    supplemental_rollouts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def has_output(path: StoragePath, *, needs_grade: bool) -> bool:
         for batch in parquet.iter_batches(batch_size=256, columns=columns):
             completed = pc.equal(batch.column("outcome"), str(Outcome.GRADED))
             if needs_grade:
-                completed = pc.and_(completed, pc.is_valid(batch.column("grade")))
+                completed = pc.and_(completed, pc.is_finite(batch.column("grade")))
             if pc.any(completed).as_py():
                 return True
         return False
@@ -99,15 +100,25 @@ def audit_queue(
     ungraded: frozenset[str],
     source_teachers: dict[str, set[str]] | None = None,
     agentic_assigned: frozenset[str] = frozenset(),
+    source_shard_prefixes: dict[str, str] | None = None,
 ) -> tuple[pa.Schema, list[tuple[tuple[str, str], str, dict[str, Any] | None]]]:
     """Report uncovered cells and choose one existing shard for each idle eligible cell."""
     manifest = table(queue.manifest)
     planned = defaultdict(list)
+    source_shard_prefixes = source_shard_prefixes or {}
     for shard in manifest.to_pylist():
-        planned[shard["source"], shard["teacher"]].append(shard)
+        source = shard["source"]
+        prefix = source_shard_prefixes.get(source, "")
+        if shard["shard_id"].startswith(prefix):
+            planned[source, shard["teacher"]].append(shard)
     rollout_dir = StoragePath(f"{queue.root}/rollouts")
     ledger_dir = StoragePath(f"{queue.root}/ledger")
     result_names = {path.name for path in rollout_dir.ls()} if rollout_dir.exists() else set()
+    supplemental = defaultdict(list)
+    for root in queue.supplemental_rollouts:
+        directory = StoragePath(f"{root}/rollouts")
+        for path in directory.ls():
+            supplemental[path.name].append(path)
     receipt_names = {path.name for path in ledger_dir.ls()} if queue.mode == "agentic" and ledger_dir.exists() else set()
     assignments = chat_assignments(queue.root) if queue.mode == "chat" else {}
     source_teachers = source_teachers or {}
@@ -116,18 +127,15 @@ def audit_queue(
     def inspect(cell: tuple[str, str]) -> tuple[tuple[str, str], str, dict[str, Any] | None]:
         source, _ = cell
         shards = sorted(planned.get(cell, ()), key=lambda row: (row["pass"], row["queue_position"], row["shard_id"]))
-        evidence = False
         if not shards:
             return cell, "unplanned", None
         for shard in shards:
             name = f"{shard['shard_id']}.parquet"
-            if name in result_names and has_output(
-                StoragePath(f"{queue.root}/rollouts/{name}"), needs_grade=source not in ungraded
-            ):
-                evidence = True
-                break
-        if evidence:
-            return cell, "covered", None
+            outputs = list(supplemental.get(name, ()))
+            if name in result_names:
+                outputs.insert(0, StoragePath(f"{queue.root}/rollouts/{name}"))
+            if any(has_output(path, needs_grade=source not in ungraded) for path in outputs):
+                return cell, "covered", None
         if queue.mode == "chat":
             owners = {
                 root for shard in shards for owner in assignments.get(shard["shard_id"], ()) for root in owner.roots
@@ -187,6 +195,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agentic-manifest", required=True)
     parser.add_argument("--agentic-root", required=True)
+    parser.add_argument("--agentic-supplemental-rollouts", action="append", default=[], metavar="ROOT")
+    parser.add_argument("--agentic-source-shard-prefix", action="append", default=[], metavar="SOURCE=PREFIX")
     parser.add_argument("--chat-manifest", required=True)
     parser.add_argument("--chat-root", required=True)
     parser.add_argument("--teachers", nargs="+", required=True)
@@ -215,6 +225,12 @@ def main() -> None:
         if not separator or not source or teacher not in arguments.teachers:
             parser.error(f"Invalid source teacher {item!r}")
         source_teachers[source].add(teacher)
+    source_shard_prefixes = {}
+    for item in arguments.agentic_source_shard_prefix:
+        source, separator, prefix = item.rpartition("=")
+        if not separator or not source or not prefix or source in source_shard_prefixes:
+            parser.error(f"Invalid or repeated source shard prefix {item!r}")
+        source_shard_prefixes[source] = prefix
     configure_coreweave_s3()
     with ThreadPoolExecutor(max_workers=8) as executor:
         active_manifests = {tuple(slot) for slot in arguments.agentic_active_slot}
@@ -222,7 +238,9 @@ def main() -> None:
             shard for group in executor.map(assigned_agentic_shards, active_manifests) for shard in group
         )
     queues = (
-        Queue("agentic", arguments.agentic_manifest, arguments.agentic_root),
+        Queue(
+            "agentic", arguments.agentic_manifest, arguments.agentic_root, tuple(arguments.agentic_supplemental_rollouts)
+        ),
         Queue("chat", arguments.chat_manifest, arguments.chat_root),
     )
     gap_rows = []
@@ -244,6 +262,7 @@ def main() -> None:
             frozenset(arguments.ungraded_chat_source) if queue.mode == "chat" else frozenset(),
             source_teachers,
             active_shards,
+            source_shard_prefixes=source_shard_prefixes if queue.mode == "agentic" else None,
         )
         if queue.mode == "agentic":
             schema = result_schema
