@@ -10,6 +10,7 @@ from collections import defaultdict
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from marin.rollouts.shard_sizing import TARGET_TASKS_PER_SHARD
 from pydantic import TypeAdapter
 from taskcompendium.models import Grader
 
@@ -403,7 +404,7 @@ theorem example_result : 1 > 0 {proof_opener}
 
 
 def test_release_samples_different_first_tasks_without_losing_teacher_coverage():
-    pairs = [(f"task-{index:03d}", f"key-{index:03d}") for index in range(release.SHARD_SIZE + 4)]
+    pairs = [(f"task-{index:03d}", f"key-{index:03d}") for index in range(TARGET_TASKS_PER_SHARD + 4)]
     shards = release.release_shards({"example/source": pairs}, version="v21", pool="pool.parquet", revision="revision")
     first = [shard["task_keys"][0] for shard in shards if shard["shard_id"].endswith("__000")]
     expected_teachers = release.placements().keys()

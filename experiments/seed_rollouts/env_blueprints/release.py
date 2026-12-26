@@ -16,6 +16,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+from marin.rollouts.shard_sizing import chunk_task_pairs
 from marin.rollouts.shards import HARNESS_CONVERSATIONAL
 from marin.rollouts.task_modes import ModeBasis
 from pydantic import TypeAdapter
@@ -30,8 +31,6 @@ from experiments.seed_rollouts.modes import SOURCE_MODES, VISION_SOURCES, enviro
 
 CONVERSATIONAL_SOURCE = "nvidia/Nemotron-RL-Agentic-Conversational-Tool-Use-Seed-v1"
 GRADERS = TypeAdapter(Grader)
-FIRST_SHARD_SIZE = 1
-SHARD_SIZE = 256
 COPY_BLOCK = 16 << 20
 
 
@@ -133,13 +132,11 @@ def release_shards(
         source_slots = image_slots if source in VISION_SOURCES else slots
         for teacher_index, (teacher, slot) in enumerate(source_slots.items()):
             offset = teacher_index % len(pairs)
-            first = pairs[offset : offset + FIRST_SHARD_SIZE]
-            remaining = pairs[:offset] + pairs[offset + len(first) :]
-            chunks = [first]
-            chunks.extend(remaining[index : index + SHARD_SIZE] for index in range(0, len(remaining), SHARD_SIZE))
+            rotated = pairs[offset:] + pairs[:offset]
+            chunks = chunk_task_pairs([task_id for task_id, _ in rotated], [task_key for _, task_key in rotated])
             identity = identities[teacher]
             for index, chunk in enumerate(chunks):
-                ids, keys = zip(*chunk, strict=True)
+                ids, keys = chunk
                 shards.append(
                     {
                         "shard_id": f"{version}-{slug}__{teacher}__{index:03d}",
